@@ -1,0 +1,6 @@
+[build]
+target-dir = "D:/Dev/BuildArtifacts/CommunityDesktopStream"
+
+[target.x86_64-pc-windows-gnu]
+# Static runtime: no extra DLLs next to the executables.
+rustflags = ["-C", "target-feature=+crt-static"]

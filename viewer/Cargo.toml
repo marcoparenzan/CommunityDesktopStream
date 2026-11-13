@@ -1,0 +1,22 @@
+[package]
+name = "viewer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+cds-proto = { path = "../proto" }
+clap = { version = "4", features = ["derive"] }
+jpeg-decoder = "0.3"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Console",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging",
+]
+
