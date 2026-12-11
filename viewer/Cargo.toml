@@ -5,12 +5,13 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-[dependencies]
+# The viewer is Windows only; elsewhere just a stub is built.
+[target.'cfg(windows)'.dependencies]
 cds-proto = { path = "../proto" }
 clap = { version = "4", features = ["derive"] }
 jpeg-decoder = "0.3"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
   "Win32_Foundation",
@@ -19,4 +20,3 @@ features = [
   "Win32_System_LibraryLoader",
   "Win32_UI_WindowsAndMessaging",
 ]
-

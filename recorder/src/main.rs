@@ -1,26 +1,18 @@
 //! Desktop + microphone recorder: saves MP4 on a key-marked USB drive and streams
 //! to a TCP viewer at the same time. Lives in the system tray.
 
-mod audio;
 mod config;
-mod overlay;
-mod encoder;
 mod net;
+mod platform;
 mod session;
-mod tray;
-mod usb;
-mod video;
+
+pub(crate) use platform::{audio, encoder, overlay, sys, tray, usb, video};
 
 use clap::{Args, Parser, Subcommand};
 use config::Settings;
 use session::Session;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::System::Console::{
-    FreeConsole, GetConsoleProcessList, SetConsoleCtrlHandler,
-};
 
 #[derive(Parser)]
 #[command(name = "recorder", version, about = "Screen + microphone recorder with USB-key drive and TCP streaming")]
@@ -78,12 +70,6 @@ struct RunArgs {
     duration: Option<u64>,
 }
 
-fn com_init() {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
-}
-
 fn list(key_file: &str) {
     println!("Audio inputs (use --mic <index|name>):");
     match audio::list_devices() {
@@ -114,13 +100,6 @@ fn list(key_file: &str) {
             if d.has_key { "   <-- KEY FOUND" } else { "" }
         );
     }
-}
-
-static CTRL_C: AtomicBool = AtomicBool::new(false);
-
-unsafe extern "system" fn ctrl_handler(_: u32) -> windows::core::BOOL {
-    CTRL_C.store(true, Ordering::SeqCst);
-    true.into()
 }
 
 fn settings_from(a: &RunArgs) -> Settings {
@@ -162,11 +141,9 @@ fn run_headless(a: &RunArgs) -> Result<(), String> {
         Some(f) => println!("Recording to {}", f.display()),
         None => println!("No key drive: streaming only"),
     }
-    unsafe {
-        let _ = SetConsoleCtrlHandler(Some(ctrl_handler), true);
-    }
+    sys::install_ctrl_c();
     let end = a.duration.map(|d| Instant::now() + Duration::from_secs(d));
-    while !CTRL_C.load(Ordering::SeqCst) && end.map_or(true, |e| Instant::now() < e) {
+    while !sys::ctrl_c() && end.map_or(true, |e| Instant::now() < e) {
         std::thread::sleep(Duration::from_millis(200));
         if let Some(e) = s.file_error() {
             eprintln!("file error: {e}");
@@ -177,21 +154,15 @@ fn run_headless(a: &RunArgs) -> Result<(), String> {
 }
 
 fn main() {
-    unsafe {
-        // Desktop Duplication needs a DPI-aware process on some setups.
-        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
-            windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        );
-    }
-    com_init();
-    let _mf = match encoder::MfRuntime::start() {
-        Ok(m) => m,
+    let _rt = match sys::init() {
+        Ok(g) => g,
         Err(e) => {
-            eprintln!("Media Foundation not available: {e}");
+            eprintln!("{e}");
             std::process::exit(1);
         }
     };
-    let cli = Cli::parse();
+    // Finder on older macOS passes "-psn_<n>"; it is no option of ours.
+    let cli = Cli::parse_from(std::env::args_os().filter(|a| !a.to_string_lossy().starts_with("-psn_")));
     let result = match cli.cmd {
         Some(Cmd::List { key_file }) => {
             list(&key_file);
@@ -210,13 +181,7 @@ fn run(a: RunArgs) -> Result<(), String> {
     if a.no_tray {
         return run_headless(&a);
     }
-    // Tray mode: drop the console if it was created just for us (double-click).
-    unsafe {
-        let mut pids = [0u32; 2];
-        if GetConsoleProcessList(&mut pids) == 1 {
-            let _ = FreeConsole();
-        }
-    }
+    sys::detach_console();
     tray::run(settings_from(&a))
 }
 
