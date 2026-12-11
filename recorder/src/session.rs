@@ -1,8 +1,9 @@
 //! One recording session: screen + microphone -> (MP4 file) and (TCP stream).
 
 use crate::audio::{self, Capture, CAPTURE_RATE};
-use crate::encoder::{bgra_to_nv12, Encoder, TICKS};
+use crate::encoder::{Encoder, TICKS};
 use crate::net::{Net, Sender};
+use crate::sys;
 use crate::video::{Capturer, Grab};
 use cds_proto::{Message, AUDIO_RATE};
 use std::path::PathBuf;
@@ -10,8 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::System::SystemInformation::GetLocalTime;
 
 #[derive(Clone)]
 pub struct Config {
@@ -35,7 +34,7 @@ struct Shared {
 }
 
 impl Shared {
-    fn fail_file(&self, what: &str, e: windows::core::Error) {
+    fn fail_file(&self, what: &str, e: impl std::fmt::Display) {
         let mut slot = self.file_error.lock().unwrap();
         if slot.is_none() {
             *slot = Some(format!("{what}: {e}"));
@@ -59,19 +58,13 @@ pub struct Session {
     has_audio: bool,
 }
 
-fn com_init() {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
-}
-
 fn timestamp_name(name: &str) -> String {
-    let t = unsafe { GetLocalTime() };
+    let t = sys::local_time();
     let clean: String =
         name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
     format!(
         "{clean}_{:04}{:02}{:02}_{:02}{:02}{:02}.mp4",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+        t.year, t.month, t.day, t.hour, t.minute, t.second
     )
 }
 
@@ -117,7 +110,7 @@ impl Session {
         let mut threads = Vec::new();
         {
             let (sh, tx) = (shared.clone(), sender.clone());
-            threads.push(thread::spawn(move || video_loop(capturer, sh, tx, fps, w, h)));
+            threads.push(thread::spawn(move || video_loop(capturer, sh, tx, fps)));
         }
         if let Some(mic) = mic {
             let (sh, tx) = (shared.clone(), sender);
@@ -160,15 +153,14 @@ impl Session {
     }
 }
 
-fn video_loop(mut cap: Capturer, sh: Arc<Shared>, net: Option<Sender>, fps: u32, w: u32, h: u32) {
-    com_init();
+fn video_loop(mut cap: Capturer, sh: Arc<Shared>, net: Option<Sender>, fps: u32) {
+    sys::thread_init();
     let frame_dur = Duration::from_secs_f64(1.0 / fps as f64);
     let stream_every = Duration::from_millis(250);
     let start = Instant::now();
     let mut next_tick = start;
     let mut next_stream = start;
     let mut bgra: Vec<u8> = Vec::new();
-    let mut nv12: Vec<u8> = Vec::new();
     let mut have_frame = false;
     let mut lost_since: Option<Instant> = None;
 
@@ -211,13 +203,12 @@ fn video_loop(mut cap: Capturer, sh: Arc<Shared>, net: Option<Sender>, fps: u32,
             continue;
         }
 
-        let g = sh.encoder.lock().unwrap();
+        let mut g = sh.encoder.lock().unwrap();
         let mut failure = None;
-        if let Some(enc) = g.as_ref() {
-            bgra_to_nv12(&bgra, cap.width as usize, w as usize, h as usize, &mut nv12);
+        if let Some(enc) = g.as_mut() {
             let t = (ts.as_secs_f64() * TICKS as f64) as i64;
             let d = (TICKS as f64 / fps as f64) as i64;
-            if let Err(e) = enc.write_video(&nv12, t, d) {
+            if let Err(e) = enc.write_frame(&bgra, cap.width as usize, t, d) {
                 failure = Some(e);
             }
         }
@@ -260,7 +251,7 @@ fn make_jpeg(bgra: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
 }
 
 fn audio_loop(mut mic: Capture, sh: Arc<Shared>, net: Option<Sender>) {
-    com_init();
+    sys::thread_init();
     let ratio = (CAPTURE_RATE / AUDIO_RATE) as usize;
     let mut pending: Vec<i16> = Vec::new();
     loop {

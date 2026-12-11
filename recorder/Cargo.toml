@@ -10,7 +10,7 @@ cds-proto = { path = "../proto" }
 clap = { version = "4", features = ["derive"] }
 jpeg-encoder = "0.7"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
 features = [
   "Win32_Foundation",
@@ -44,7 +44,22 @@ features = [
   "Win32_System_SystemInformation",
 ]
 
-
-
-
-
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-quartz-core = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = "0.3"
+objc2-core-video = "0.3"
+objc2-core-audio-types = "0.3"
+objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-video"] }
+objc2-screen-capture-kit = "0.3"
+cpal = "0.18"
+tray-icon = "0.27"
+global-hotkey = "0.10"
+ctrlc = { version = "3", features = ["termination"] }
+libc = "0.2"

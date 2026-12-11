@@ -67,7 +67,8 @@ impl Settings {
                 .name
                 .clone()
                 .or(f.name.clone())
-                .unwrap_or_else(|| std::env::var("COMPUTERNAME").unwrap_or_else(|_| "recorder".into())),
+                .or_else(crate::sys::computer_name)
+                .unwrap_or_else(|| "recorder".into()),
             key_file: self.key_file.clone(),
             out_dir: self.out_dir.clone(),
             auto: self.auto,

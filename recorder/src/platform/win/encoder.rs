@@ -16,6 +16,8 @@ pub struct Encoder {
     video: u32,
     audio: Option<u32>,
     audio_samples: i64,
+    size: (usize, usize),
+    nv12: Vec<u8>,
 }
 
 fn video_types(w: u32, h: u32, fps: u32) -> Result<(IMFMediaType, IMFMediaType)> {
@@ -108,7 +110,7 @@ impl Encoder {
                 None => None,
             };
             writer.BeginWriting()?;
-            Ok(Self { writer, video, audio, audio_samples: 0 })
+            Ok(Self { writer, video, audio, audio_samples: 0, size: (w as usize, h as usize), nv12: Vec::new() })
         }
     }
 
@@ -130,6 +132,16 @@ impl Encoder {
 
     pub fn write_video(&self, nv12: &[u8], time: i64, duration: i64) -> Result<()> {
         self.write(self.video, nv12, time, duration)
+    }
+
+    /// Tightly packed BGRA, `stride` pixels per row; cropped to the encoder size.
+    pub fn write_frame(&mut self, bgra: &[u8], stride: usize, time: i64, duration: i64) -> Result<()> {
+        let (w, h) = self.size;
+        let mut nv12 = std::mem::take(&mut self.nv12);
+        bgra_to_nv12(bgra, stride, w, h, &mut nv12);
+        let r = self.write_video(&nv12, time, duration);
+        self.nv12 = nv12;
+        r
     }
 
     /// 16-bit mono PCM, timestamped by sample count (so audio never drifts).
